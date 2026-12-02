@@ -85,7 +85,7 @@ def test_first_run_buys_the_target(monkeypatch, ledger):
     assert broker.orders == [("buy", KODEX200, 124, 80_240)]
     assert ledger.status("2026-11-18") == "done"
     assert ledger.last_target() == {KODEX200: 1.0}
-    assert ledger.orders("2026-11-18") == [(KODEX200, "buy", 124, 80_240.0, "1", 124, 80_240.0)]
+    assert [r[:7] for r in ledger.orders("2026-11-18")] == [(KODEX200, "buy", 124, 80_240.0, "1", 124, 80_240.0)]
 
 
 def test_unchanged_target_places_no_orders(monkeypatch, ledger):
@@ -171,7 +171,7 @@ def test_placed_order_is_in_the_ledger_even_if_the_fill_check_fails(monkeypatch,
     with pytest.raises(KiwoomError):
         run(monkeypatch, {KODEX200: 1.0}, broker, ledger)
     assert broker.orders == [("buy", KODEX200, 124, 80_240)]
-    assert ledger.orders("2026-11-18") == [(KODEX200, "buy", 124, 80_240.0, "1", 0, 0.0)]
+    assert [r[:7] for r in ledger.orders("2026-11-18")] == [(KODEX200, "buy", 124, 80_240.0, "1", 0, 0.0)]
     assert ledger.status("2026-11-18") is None
 
 

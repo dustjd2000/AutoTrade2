@@ -8,6 +8,7 @@
 주문이 나간 날, 일부 체결, 오류, 15:00까지 미실행이면 설정의 보내는 Gmail 계정에서 받는 주소로 메일을 보낸다.
 """
 import queue
+import sqlite3
 import threading
 import tkinter as tk
 from datetime import datetime, time, timedelta
@@ -53,7 +54,7 @@ HOLDING_COLUMNS = [
     ("weight", "비중", 70, "e"),
 ]
 ORDER_COLUMNS = [
-    ("day", "날짜", 100, "center"), ("name", "종목", 200, "w"), ("side", "구분", 60, "center"),
+    ("day", "날짜", 100, "center"), ("time", "주문 시각", 80, "center"), ("name", "종목", 200, "w"), ("side", "구분", 60, "center"),
     ("qty", "주문수량", 80, "e"), ("price", "지정가", 100, "e"), ("filled", "체결수량", 80, "e"),
     ("fill_price", "체결단가", 100, "e"),
 ]
@@ -244,6 +245,7 @@ class App:
         ttk.Label(rules, text=self.strategy_text, justify="left").pack(anchor="w")
 
         self.apply_mode()
+        self.load_logs()
         self.refresh()
         self.root.after(POLL_MS, self._drain)
         self.refresh_account()
@@ -404,6 +406,7 @@ class App:
         settings.save({"mode": wanted}, self.settings_path)
         self.mode = wanted
         self.apply_mode()
+        self.load_logs()
         self.refresh()
         self.broker = None
         self.refresh_account()
@@ -514,9 +517,9 @@ class App:
             )
 
         self.orders_table.delete(*self.orders_table.get_children())
-        for day, code, side, qty, price, filled, fill_price in orders:
+        for day, code, side, qty, price, filled, fill_price, ts in orders:
             self.orders_table.insert("", "end", values=(
-                day, ETFS.get(code, code), SIDE_TEXT.get(side, side),
+                day, ts[11:] if ts else "-", ETFS.get(code, code), SIDE_TEXT.get(side, side),
                 qty, won(price), filled, won(fill_price),
             ))
         self.draw_chart()
@@ -550,11 +553,40 @@ class App:
                 won(row["price"]), won(row["value"]), f"{weight * 100:.1f}%",
             ))
 
-    def log(self, text: str) -> None:
+    def show_log(self, line: str) -> None:
         self.log_box.configure(state="normal")
-        self.log_box.insert("end", text + "\n")
+        self.log_box.insert("end", line + "\n")
         self.log_box.see("end")
         self.log_box.configure(state="disabled")
+
+    def log(self, text: str) -> None:
+        """화면에 시각과 함께 보이고, 현재 모드 장부에도 남긴다(저장 실패는 화면에만 알린다)."""
+        self.show_log(f"{datetime.now():%H:%M:%S} {text}")
+        try:
+            book = Ledger(self.ledger_path())
+            try:
+                book.add_log(text)
+            finally:
+                book.close()
+        except sqlite3.Error as e:
+            self.show_log(f"log save failed: {type(e).__name__}")
+
+    def load_logs(self) -> None:
+        """로그 창을 비우고 현재 모드 장부의 오늘 로그를 불러온다."""
+        self.log_box.configure(state="normal")
+        self.log_box.delete("1.0", "end")
+        self.log_box.configure(state="disabled")
+        try:
+            book = Ledger(self.ledger_path())
+            try:
+                rows = book.logs(datetime.now().date().isoformat())
+            finally:
+                book.close()
+        except sqlite3.Error as e:
+            self.show_log(f"log load failed: {type(e).__name__}")
+            return
+        for ts, text in rows:
+            self.show_log(f"{ts[11:]} {text}")
 
     # ── 버튼 ─────────────────────────────────────────────────
 

@@ -107,8 +107,8 @@ powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1 -Remove
 | 경로 | 내용 |
 |---|---|
 | `data/daily/` | 네이버 금융에서 받은 일봉 CSV |
-| `data/ledger.db` | 모의투자 장부 (SQLite: `runs`, `orders`) |
-| `data/ledger_live.db` | 실투자 장부 |
+| `data/ledger.db` | 모의투자 장부 (SQLite: `runs`, `orders`(주문 시각 포함), `logs`(UI·명령줄 로그)) |
+| `data/ledger_live.db` | 실투자 장부 (같은 구조) |
 | `data/settings.json` | 모드, 운용 한도, 자동 매매 여부, 메일 주소 |
 
 ## 구조

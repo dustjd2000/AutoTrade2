@@ -39,15 +39,16 @@ def subject(mode, day, kind, orders=(), detail="") -> str:
 
 
 def body(mode, day, kind, orders=(), equity=None, detail="") -> str:
-    """orders 행은 Ledger.orders(day) 형식: (code, side, qty, price, ord_no, filled_qty, fill_price)."""
+    """orders 행은 Ledger.orders(day) 형식: (code, side, qty, price, ord_no, filled_qty, fill_price[, ts])."""
     lines = [f"모드: {MODE_TEXT[mode]}", f"날짜: {day}", f"결과: {KIND_TEXT[kind]}"]
     if equity is not None:
         lines.append(f"순자산: {won(equity)}원")
     if orders:
         lines += ["", "주문"]
-        for code, side, qty, price, _, filled, fill_price in orders:
+        for code, side, qty, price, _, filled, fill_price, *rest in orders:
+            at = f"{rest[0][11:]} " if rest and rest[0] else ""  # ts 'YYYY-MM-DD HH:MM:SS' 의 시각 부분
             limit = "시장가" if price is None else f"지정가 {won(price)}원"
-            lines.append(f"- {SIDE_TEXT.get(side, side)} {ETFS.get(code, code)} {qty}주 / {limit} / "
+            lines.append(f"- {at}{SIDE_TEXT.get(side, side)} {ETFS.get(code, code)} {qty}주 / {limit} / "
                          f"체결 {filled}주 @ {won(fill_price)}원")
     if detail:
         lines += ["", ("사유: " if kind == "missed" else "오류: ") + detail]

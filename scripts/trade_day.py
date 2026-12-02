@@ -7,6 +7,7 @@
 import argparse
 
 from autotrade2 import runner, settings
+from autotrade2.ledger import Ledger, path_for
 
 
 def main() -> None:
@@ -24,8 +25,17 @@ def main() -> None:
         print("settings are in live mode: add --live to place real orders (or use --dry-run)")
         return
     budget = current["live_budget"] if mode == "live" else None
-    print("mode:", mode)
-    print("result:", runner.run_today(args.dry_run, mode=mode, budget=budget))
+    book = Ledger(path_for(mode))
+
+    def log(text: str) -> None:
+        print(text)
+        book.add_log(text)
+
+    try:
+        log(f"mode: {mode}")
+        log(f"result: {runner.run_today(args.dry_run, log, mode=mode, budget=budget)}")
+    finally:
+        book.close()
 
 
 if __name__ == "__main__":

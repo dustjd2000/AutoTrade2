@@ -1,6 +1,7 @@
-"""모의투자 장부 (SQLite). 날짜는 'YYYY-MM-DD' 문자열이다."""
+"""모의투자/실투자 장부 (SQLite). 날짜는 'YYYY-MM-DD', ts는 로컬 시각 'YYYY-MM-DD HH:MM:SS' 문자열이다."""
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 LEDGER_PATH = Path(__file__).resolve().parent.parent / "data" / "ledger.db"
@@ -10,6 +11,11 @@ LIVE_LEDGER_PATH = LEDGER_PATH.with_name("ledger_live.db")
 def path_for(mode: str) -> Path:
     """모의투자와 실투자 기록이 섞이지 않게 장부 파일을 나눈다."""
     return LIVE_LEDGER_PATH if mode == "live" else LEDGER_PATH
+
+
+def now_ts() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -27,7 +33,13 @@ CREATE TABLE IF NOT EXISTS orders (
     price REAL,
     ord_no TEXT NOT NULL,
     filled_qty INTEGER NOT NULL,
-    fill_price REAL NOT NULL
+    fill_price REAL NOT NULL,
+    ts TEXT
+);
+CREATE TABLE IF NOT EXISTS logs (
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL,
+    text TEXT NOT NULL
 );
 """
 
@@ -35,8 +47,11 @@ CREATE TABLE IF NOT EXISTS orders (
 class Ledger:
     def __init__(self, path: Path = LEDGER_PATH):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(path, timeout=10)  # UI 스레드의 로그와 작업 스레드의 주문이 같은 파일에 쓴다
         self.db.executescript(SCHEMA)
+        if not any(c[1] == "ts" for c in self.db.execute("PRAGMA table_info(orders)")):
+            self.db.execute("ALTER TABLE orders ADD COLUMN ts TEXT")  # 예전 장부: 기존 행은 NULL
+            self.db.commit()
 
     def close(self) -> None:
         self.db.close()
@@ -64,9 +79,9 @@ class Ledger:
     def add_order(self, day, code, side, qty, price, ord_no, filled_qty, fill_price) -> int:
         """주문 한 줄을 적고 그 줄 번호를 돌려준다."""
         cursor = self.db.execute(
-            "INSERT INTO orders (day, code, side, qty, price, ord_no, filled_qty, fill_price)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (day, code, side, qty, price, ord_no, filled_qty, fill_price),
+            "INSERT INTO orders (day, code, side, qty, price, ord_no, filled_qty, fill_price, ts)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (day, code, side, qty, price, ord_no, filled_qty, fill_price, now_ts()),
         )
         self.db.commit()
         return cursor.lastrowid
@@ -80,7 +95,7 @@ class Ledger:
 
     def orders(self, day: str) -> list:
         return self.db.execute(
-            "SELECT code, side, qty, price, ord_no, filled_qty, fill_price"
+            "SELECT code, side, qty, price, ord_no, filled_qty, fill_price, ts"
             " FROM orders WHERE day = ? ORDER BY id",
             (day,),
         ).fetchall()
@@ -96,6 +111,16 @@ class Ledger:
 
     def all_orders(self) -> list:
         return self.db.execute(
-            "SELECT day, code, side, qty, price, filled_qty, fill_price"
+            "SELECT day, code, side, qty, price, filled_qty, fill_price, ts"
             " FROM orders ORDER BY id DESC"
+        ).fetchall()
+
+    def add_log(self, text: str, ts: str | None = None) -> None:
+        self.db.execute("INSERT INTO logs (ts, text) VALUES (?, ?)", (ts or now_ts(), text))
+        self.db.commit()
+
+    def logs(self, day: str) -> list:
+        """그날의 로그 [(ts, text)], 오래된 것부터."""
+        return self.db.execute(
+            "SELECT ts, text FROM logs WHERE ts LIKE ? ORDER BY id", (day + "%",)
         ).fetchall()

@@ -29,6 +29,14 @@ def test_body_lists_orders_and_equity():
     assert f"- 매도 {ETFS['069500']} 3주 / 시장가 / 체결 3주 @ 40,000원" in text
 
 
+def test_body_shows_order_time_when_present_and_works_without():
+    timed = [("153130", "buy", 5, 113580.0, "1", 5, 113247.0, "2026-11-20 09:10:31"),
+             ("069500", "sell", 3, None, "2", 3, 40000.0, None)]
+    text = mailer.body("mock", "2026-11-20", "done", timed)
+    assert f"- 09:10:31 매수 {ETFS['153130']} 5주" in text
+    assert f"- 매도 {ETFS['069500']} 3주 / 시장가" in text
+
+
 def test_body_without_ledger_record():
     text = mailer.body("mock", "2026-11-20", "error", detail="KiwoomError: boom")
     assert "순자산" not in text and "주문" not in text

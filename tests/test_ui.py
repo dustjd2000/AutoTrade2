@@ -75,8 +75,37 @@ def test_app_shows_ledger_without_calling_the_server(root, tmp_path, monkeypatch
     assert "부분 완료" in app.run_var.get()
     rows = app.orders_table.get_children()
     assert len(rows) == 1
-    assert app.orders_table.item(rows[0])["values"][2] == "매수"
+    assert app.orders_table.item(rows[0])["values"][3] == "매수"
+    assert app.orders_table.item(rows[0])["values"][1] != ""
     assert app.curve == [10_000_000.0, 10_100_000.0]
+
+
+def test_log_is_saved_and_reloaded_on_restart(root, tmp_path):
+    app = make_app(root, tmp_path)
+    app.log("hello ledger")
+    assert "hello ledger" in app.log_box.get("1.0", "end")
+    book = Ledger(app.ledger_path())
+    try:
+        assert [t for _, t in book.logs(date.today().isoformat())] == ["hello ledger"]
+    finally:
+        book.close()
+    again = make_app(root, tmp_path)
+    shown = again.log_box.get("1.0", "end")
+    assert "hello ledger" in shown
+    assert shown.count("hello ledger") == 1
+
+
+def test_order_table_shows_order_time(root, tmp_path):
+    led = Ledger(tmp_path / "ledger.db")
+    led.add_order("2026-11-18", "069500", "buy", 1, None, "1", 1, 80_000.0)
+    led.db.execute("UPDATE orders SET ts = '2026-11-18 09:10:31'")
+    led.add_order("2026-11-19", "069500", "buy", 1, None, "2", 1, 80_000.0)
+    led.db.execute("UPDATE orders SET ts = NULL WHERE ord_no = '2'")
+    led.db.commit()
+    led.close()
+    app = make_app(root, tmp_path)
+    times = [app.orders_table.item(r)["values"][1] for r in app.orders_table.get_children()]
+    assert times == ["-", "09:10:31"]
 
 
 def test_app_shows_snapshot(root, tmp_path):
