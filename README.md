@@ -66,7 +66,7 @@ python -m venv .venv
 |---|---|
 | 모의투자 | `모의투자_appkey.txt`, `모의투자_secretkey.txt` |
 | 실투자 | `kiwoom_appkey.txt`, `kiwoom_secretkey.txt` |
-| 메일 보고 (선택) | `구글 이메일 STMP 앱비밀번호.txt` — Gmail 앱 비밀번호 |
+| 메일 보고 (선택) | `구글 이메일 STMP 앱비밀번호.txt` — Gmail 앱 비밀번호 (UI 설정 탭의 "앱 비밀번호"에서 입력하면 이 파일로 저장됩니다) |
 
 ## 사용법
 
@@ -98,7 +98,7 @@ powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1 -Remove
 - **자동 매매**: 모드별로 켜고 끕니다. UI가 켜져 있어야 동작합니다.
 - **매매 판단만 보기**: 오늘 사고팔 것을 계산만 하고 주문하지 않습니다.
 - **지금 매매 실행**: 자동 매매를 바로 실행합니다.
-- **메일 보고**: Gmail 주소를 입력하면 매매 결과를 그 주소에서 그 주소로 보냅니다. 비워 두면 보내지 않습니다.
+- **메일 보고**: 보내는 Gmail(앱 비밀번호를 만든 계정), 받는 주소, 앱 비밀번호를 설정 탭에서 입력합니다. 받는 주소를 비우면 보내는 주소로 받고, 보내는 주소를 비우면 보내지 않습니다. Gmail이 로그인을 거부하면 로그에 `auth rejected`로 남습니다.
 
 ## 데이터와 기록
 

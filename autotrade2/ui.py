@@ -5,7 +5,7 @@
 주문은 버튼을 눌렀을 때 내고, 설정에서 자동 매매를 켠 모드는 평일 09:10~15:00 사이에
 앱이 켜져 있으면 하루 한 번 자동으로 낸다(오늘 장부가 비어 있을 때만). 오늘 봉이 아직 없으면(늦은 개장일)
 10분마다 다시 시도한다.
-주문이 나간 날, 일부 체결, 오류, 15:00까지 미실행이면 설정의 Gmail 주소로 메일을 보낸다.
+주문이 나간 날, 일부 체결, 오류, 15:00까지 미실행이면 설정의 보내는 Gmail 계정에서 받는 주소로 메일을 보낸다.
 """
 import queue
 import threading
@@ -34,7 +34,8 @@ KEY_NOTE = {
 }
 BUTTON_NOTE = ("계좌 새로고침: 잔고만 조회 · 매매 판단만 보기: 오늘 살 것/팔 것 계산만, 주문 없음 (결과는 로그 탭) · "
                "지금 매매 실행: 09:10 자동 매매를 지금 바로 실행")
-MAIL_NOTE ="앱 비밀번호를 만든 Gmail 주소를 입력하세요. 그 주소로 보내고 받습니다. 비우면 보내지 않습니다."
+MAIL_NOTE = ("보내는 주소에는 앱 비밀번호를 만든 Gmail 계정을 입력하세요. 받는 주소를 비우면 보내는 주소로 받습니다. "
+             "보내는 주소를 비우면 메일을 보내지 않습니다.")
 LIVE_CONFIRM_WORD = "실투자"
 STATUS_TEXT = {"done": "완료", "partial": "부분 완료"}
 RESULT_TEXT = {
@@ -204,14 +205,32 @@ class App:
         mail_box = ttk.LabelFrame(settings_tab, text="메일 보고", padding=8)
         mail_box.pack(fill="x", pady=(8, 0))
         ttk.Label(mail_box, text=MAIL_NOTE, foreground="gray").pack(anchor="w")
+        from_row = ttk.Frame(mail_box)
+        from_row.pack(fill="x", pady=(6, 0))
+        ttk.Label(from_row, text="보내는 Gmail", width=12).pack(side="left")
+        self.mail_from_var = tk.StringVar(value=saved["mail_from"])
+        ttk.Entry(from_row, textvariable=self.mail_from_var, width=36).pack(side="left", padx=4)
         mail_row = ttk.Frame(mail_box)
         mail_row.pack(fill="x", pady=(6, 0))
-        ttk.Label(mail_row, text="Gmail 주소").pack(side="left")
+        ttk.Label(mail_row, text="받는 주소", width=12).pack(side="left")
         self.mail_var = tk.StringVar(value=saved["mail_to"])
         ttk.Entry(mail_row, textvariable=self.mail_var, width=36).pack(side="left", padx=4)
         ttk.Button(mail_row, text="주소 저장", command=self.on_mail_save).pack(side="left", padx=(8, 0))
         ttk.Button(mail_row, text="테스트 메일 보내기",
                    command=self.on_mail_test).pack(side="left", padx=(8, 0))
+        pw_row = ttk.Frame(mail_box)
+        pw_row.pack(fill="x", pady=(6, 0))
+        ttk.Label(pw_row, text="앱 비밀번호", width=12).pack(side="left")
+        self.mail_password_var = tk.StringVar()
+        ttk.Entry(pw_row, textvariable=self.mail_password_var, show="*",
+                  width=36).pack(side="left", padx=4)
+        ttk.Button(pw_row, text="비밀번호 저장",
+                   command=self.on_mail_password).pack(side="left", padx=(8, 0))
+        self.mail_password_status = tk.StringVar()
+        ttk.Label(pw_row, textvariable=self.mail_password_status).pack(side="left", padx=(8, 0))
+        ttk.Label(mail_box, text="비밀번호 파일: " + mailer.PASSWORD_FILE,
+                  foreground="gray").pack(anchor="w", pady=(4, 0))
+        self.show_mail_password_status()
 
         _, params = config.STRATEGY
         self.strategy_text = (
@@ -420,25 +439,46 @@ class App:
         self.budget_var.set(f"{amount:,}")
         self.apply_mode()
 
+    def show_mail_password_status(self) -> None:
+        has = mailer.password_present(self.key_dir)
+        self.mail_password_status.set("앱 비밀번호: " + ("저장됨" if has else "없음"))
+
     def on_mail_save(self) -> None:
-        text = self.mail_var.get().strip()
+        sender = self.mail_from_var.get().strip()
+        to = self.mail_var.get().strip()
         try:
-            settings.save({"mail_to": text}, self.settings_path)
+            settings.save({"mail_from": sender, "mail_to": to}, self.settings_path)
         except ValueError:
-            messagebox.showerror("메일 보고", "Gmail 주소를 확인하세요 (@가 하나 있어야 합니다).")
+            messagebox.showerror("메일 보고", "메일 주소를 확인하세요 (@가 하나 있어야 합니다).")
             return
-        self.mail_var.set(text)
-        messagebox.showinfo("메일 보고", "저장했습니다." if text else "메일 보고를 껐습니다.")
+        self.mail_from_var.set(sender)
+        self.mail_var.set(to)
+        messagebox.showinfo("메일 보고", "저장했습니다." if sender else "메일 보고를 껐습니다.")
+
+    def on_mail_password(self) -> None:
+        try:
+            mailer.save_password(self.mail_password_var.get(), self.key_dir)
+        except ValueError:
+            messagebox.showerror("메일 보고", "앱 비밀번호를 입력하세요.")
+            return
+        self.mail_password_var.set("")
+        self.show_mail_password_status()
+        self.log("mail password saved")
+        messagebox.showinfo("메일 보고", "저장했습니다.")
 
     def on_mail_test(self) -> None:
         """저장된 주소로 바로 보낸다(보내는 동안 화면이 잠깐 멈출 수 있다). 결과를 팝업으로 알린다."""
-        to = self.mail_to()
-        if not to:
-            messagebox.showinfo("테스트 메일", "먼저 Gmail 주소를 저장하세요.")
+        route = self.mail_route()
+        if route is None:
+            messagebox.showinfo("테스트 메일", "먼저 보내는 Gmail 주소를 저장하세요.")
             return
+        if not mailer.password_present(self.key_dir):
+            messagebox.showinfo("테스트 메일", "먼저 앱 비밀번호를 저장하세요.")
+            return
+        sender, to = route
         day = datetime.now().date().isoformat()
         try:
-            mailer.deliver(to, f"[AutoTrade2] {day} 테스트 메일",
+            mailer.deliver(sender, to, f"[AutoTrade2] {day} 테스트 메일",
                            "AutoTrade2 메일 보고 설정이 동작합니다.\n", self.key_dir)
         except mailer.MailError as e:
             messagebox.showerror("테스트 메일", f"보내지 못했습니다: {e}")
@@ -586,18 +626,23 @@ class App:
 
     # ── 메일 ─────────────────────────────────────────────────
 
-    def mail_to(self) -> str:
-        return settings.load(self.settings_path)["mail_to"]
+    def mail_route(self):
+        """(보내는 주소, 받는 주소). 보내는 주소가 비어 있으면 None(메일 끔)."""
+        saved = settings.load(self.settings_path)
+        if not saved["mail_from"]:
+            return None
+        return saved["mail_from"], saved["mail_to"] or saved["mail_from"]
 
     def _send_mail(self, subject_text, body_text) -> None:
-        """별도 스레드에서 보낸다. 결과는 로그 한 줄로만 남긴다. 주소가 없으면 보내지 않는다."""
-        to, key_dir = self.mail_to(), self.key_dir
-        if not to:
+        """별도 스레드에서 보낸다. 결과는 로그 한 줄로만 남긴다. 보내는 주소가 없으면 보내지 않는다."""
+        route, key_dir = self.mail_route(), self.key_dir
+        if route is None:
             return
+        sender, to = route
 
         def work() -> None:
             try:
-                mailer.deliver(to, subject_text, body_text, key_dir)
+                mailer.deliver(sender, to, subject_text, body_text, key_dir)
                 self.events.put(("log", "mail sent: " + subject_text))
             except mailer.MailError as e:
                 self.events.put(("log", f"mail failed: {e}"))
@@ -636,7 +681,7 @@ class App:
         """평일 15:00이 지나도 오늘 장부 기록이 없으면 하루 한 번 알린다."""
         now = now or datetime.now()
         today = now.date().isoformat()
-        if (not self.mail_to() or now.weekday() >= 5 or now.time() <= AUTO_TRADE_UNTIL
+        if (self.mail_route() is None or now.weekday() >= 5 or now.time() <= AUTO_TRADE_UNTIL
                 or self.missed_mailed == today
                 or not settings.load(self.settings_path)[f"auto_trade_{self.mode}"]
                 or (self.busy and self.job_kind in ORDER_JOBS)):

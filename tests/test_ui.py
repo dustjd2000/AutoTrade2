@@ -534,10 +534,11 @@ REAL_TODAY = date.today().isoformat()
 def mail_app(root, tmp_path, monkeypatch, address="me@gmail.com"):
     """메일 주소가 저장된 앱 + 가짜 발송 기록."""
     app = make_app(root, tmp_path)
-    settings.save({"mail_to": address}, tmp_path / "settings.json")
+    settings.save({"mail_from": address, "mail_to": address}, tmp_path / "settings.json")
+    mailer.save_password("abcd", tmp_path / "env")
     sent = []
     monkeypatch.setattr(ui.mailer, "deliver",
-                        lambda to, s, b, key_dir=None: sent.append((to, s, b)))
+                        lambda sender, to, s, b, key_dir=None: sent.append((to, s, b)))
     return app, sent
 
 
@@ -698,25 +699,28 @@ def test_missed_mail_needs_address(root, tmp_path, monkeypatch):
 def test_mail_address_is_saved(root, tmp_path, monkeypatch):
     app = make_app(root, tmp_path)
     infos = capture(monkeypatch, "showinfo")
-    app.mail_var.set("  me@gmail.com ")
+    app.mail_from_var.set("  me@gmail.com ")
+    app.mail_var.set(" you@x.com ")
     app.on_mail_save()
-    assert settings.load(tmp_path / "settings.json")["mail_to"] == "me@gmail.com"
-    assert app.mail_var.get() == "me@gmail.com" and len(infos) == 1
+    saved = settings.load(tmp_path / "settings.json")
+    assert saved["mail_from"] == "me@gmail.com" and saved["mail_to"] == "you@x.com"
+    assert app.mail_from_var.get() == "me@gmail.com" and app.mail_var.get() == "you@x.com"
+    assert len(infos) == 1
 
 
 def test_bad_mail_address_is_refused(root, tmp_path, monkeypatch):
     app = make_app(root, tmp_path)
     errors = capture(monkeypatch, "showerror")
-    app.mail_var.set("nope")
+    app.mail_from_var.set("nope")
     app.on_mail_save()
-    assert settings.load(tmp_path / "settings.json")["mail_to"] == ""
+    assert settings.load(tmp_path / "settings.json")["mail_from"] == ""
     assert len(errors) == 1
 
 
 def test_mail_box_shows_saved_address(root, tmp_path):
-    settings.save({"mail_to": "me@gmail.com"}, tmp_path / "settings.json")
+    settings.save({"mail_from": "me@gmail.com", "mail_to": "you@x.com"}, tmp_path / "settings.json")
     app = make_app(root, tmp_path)
-    assert app.mail_var.get() == "me@gmail.com"
+    assert app.mail_from_var.get() == "me@gmail.com" and app.mail_var.get() == "you@x.com"
 
 
 def test_test_mail_needs_address(root, tmp_path, monkeypatch):
@@ -745,3 +749,47 @@ def test_test_mail_failure_shows_error(root, tmp_path, monkeypatch):
     errors = capture(monkeypatch, "showerror")
     app.on_mail_test()
     assert len(errors) == 1 and "password file missing" in errors[0][1]
+
+
+def test_empty_recipient_mails_the_sender(root, tmp_path, monkeypatch):
+    app, sent = mail_app(root, tmp_path, monkeypatch)
+    settings.save({"mail_to": ""}, tmp_path / "settings.json")
+    assert app.mail_route() == ("me@gmail.com", "me@gmail.com")
+    infos = capture(monkeypatch, "showinfo")
+    app.on_mail_test()
+    (to, _, _), = sent
+    assert to == "me@gmail.com" and len(infos) == 1
+
+
+def test_separate_recipient_is_used(root, tmp_path, monkeypatch):
+    app, sent = mail_app(root, tmp_path, monkeypatch)
+    settings.save({"mail_to": "you@x.com"}, tmp_path / "settings.json")
+    assert app.mail_route() == ("me@gmail.com", "you@x.com")
+
+
+def test_mail_password_is_saved_and_entry_cleared(root, tmp_path, monkeypatch):
+    app = make_app(root, tmp_path)
+    infos = capture(monkeypatch, "showinfo")
+    assert app.mail_password_status.get() == "앱 비밀번호: 없음"
+    app.mail_password_var.set("abcd efgh")
+    app.on_mail_password()
+    assert (tmp_path / "env" / mailer.PASSWORD_FILE).read_text(encoding="utf-8") == "abcdefgh"
+    assert app.mail_password_var.get() == ""
+    assert app.mail_password_status.get() == "앱 비밀번호: 저장됨"
+    assert len(infos) == 1
+
+
+def test_empty_mail_password_is_refused(root, tmp_path, monkeypatch):
+    app = make_app(root, tmp_path)
+    errors = capture(monkeypatch, "showerror")
+    app.mail_password_var.set("  ")
+    app.on_mail_password()
+    assert len(errors) == 1 and not (tmp_path / "env" / mailer.PASSWORD_FILE).exists()
+
+
+def test_test_mail_without_password_asks_for_it(root, tmp_path, monkeypatch):
+    app, sent = mail_app(root, tmp_path, monkeypatch)
+    (tmp_path / "env" / mailer.PASSWORD_FILE).unlink()
+    infos = capture(monkeypatch, "showinfo")
+    app.on_mail_test()
+    assert sent == [] and infos[0][1] == "먼저 앱 비밀번호를 저장하세요."

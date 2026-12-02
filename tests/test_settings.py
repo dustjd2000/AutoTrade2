@@ -3,7 +3,7 @@ import pytest
 from autotrade2 import settings
 
 D = {"mode": "mock", "live_budget": 0, "auto_trade_mock": True, "auto_trade_live": False,
-     "mail_to": ""}
+     "mail_from": "", "mail_to": ""}
 
 
 def test_defaults_when_file_is_missing(tmp_path):
@@ -76,3 +76,31 @@ def test_valid_mail():
     assert settings.valid_mail("me@gmail.com") is True
     assert settings.valid_mail("nope") is False
     assert settings.valid_mail("a@b@c") is False
+
+
+def test_mail_from_default_and_round_trip(tmp_path):
+    path = tmp_path / "s.json"
+    assert settings.load(path)["mail_from"] == ""
+    settings.save({"mail_from": "me@gmail.com", "mail_to": "you@x.com"}, path)
+    assert settings.load(path)["mail_from"] == "me@gmail.com"
+    assert settings.load(path)["mail_to"] == "you@x.com"
+
+
+def test_old_file_with_only_mail_to_uses_it_as_sender(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text('{"mail_to": "me@gmail.com"}', encoding="utf-8")
+    assert settings.load(path)["mail_from"] == "me@gmail.com"
+
+
+def test_explicit_empty_mail_from_is_respected(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text('{"mail_to": "me@gmail.com", "mail_from": ""}', encoding="utf-8")
+    assert settings.load(path)["mail_from"] == ""
+
+
+def test_invalid_mail_from_is_rejected(tmp_path):
+    path = tmp_path / "s.json"
+    with pytest.raises(ValueError):
+        settings.save({"mail_from": "nope"}, path)
+    with pytest.raises(ValueError):
+        settings.save({"mail_from": None}, path)

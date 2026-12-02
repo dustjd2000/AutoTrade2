@@ -72,13 +72,13 @@ class FakeSMTP:
         self.sent.append(msg)
 
 
-def test_send_uses_gmail_ssl_and_same_address():
-    mailer.send("me@gmail.com", "S", "B\n", "pw-123", smtp=FakeSMTP)
+def test_send_logs_in_as_sender_and_sets_headers():
+    mailer.send("me@gmail.com", "you@x.com", "S", "B\n", "pw-123", smtp=FakeSMTP)
     server = FakeSMTP.last
     assert server.args == ("smtp.gmail.com", 465, 30)
     assert server.logins == [("me@gmail.com", "pw-123")]
     (msg,) = server.sent
-    assert msg["From"] == msg["To"] == "me@gmail.com"
+    assert msg["From"] == "me@gmail.com" and msg["To"] == "you@x.com"
     assert msg["Subject"] == "S"
     assert msg.get_content() == "B\n"
 
@@ -90,12 +90,44 @@ class RejectingSMTP(FakeSMTP):
 
 def test_send_error_hides_password():
     with pytest.raises(mailer.MailError) as info:
-        mailer.send("me@gmail.com", "S", "B\n", "pw-123", smtp=RejectingSMTP)
-    assert str(info.value) == "SMTPAuthenticationError 535"
+        mailer.send("me@gmail.com", "me@gmail.com", "S", "B\n", "pw-123", smtp=RejectingSMTP)
+    assert str(info.value) == "auth rejected 535"
     assert "pw-123" not in str(info.value)
+
+
+class DroppingSMTP(FakeSMTP):
+    def login(self, user, password):
+        raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+
+
+def test_disconnect_during_login_is_reported_as_auth_rejected():
+    with pytest.raises(mailer.MailError, match="auth rejected"):
+        mailer.send("me@gmail.com", "me@gmail.com", "S", "B\n", "pw-123", smtp=DroppingSMTP)
 
 
 def test_deliver_reads_the_password_file(tmp_path):
     (tmp_path / mailer.PASSWORD_FILE).write_text("abcd efgh ijkl mnop", encoding="utf-8")
-    mailer.deliver("me@gmail.com", "S", "B\n", key_dir=tmp_path, smtp=FakeSMTP)
+    mailer.deliver("me@gmail.com", "you@x.com", "S", "B\n", key_dir=tmp_path, smtp=FakeSMTP)
     assert FakeSMTP.last.logins == [("me@gmail.com", "abcdefghijklmnop")]
+
+
+def test_save_password_strips_spaces(tmp_path):
+    mailer.save_password(" abcd efgh\nijkl mnop ", tmp_path / "env")
+    path = tmp_path / "env" / mailer.PASSWORD_FILE
+    assert path.read_text(encoding="utf-8") == "abcdefghijklmnop"
+    assert mailer.read_password(tmp_path / "env") == "abcdefghijklmnop"
+
+
+@pytest.mark.parametrize("value", ["", "   ", "\n"])
+def test_save_password_rejects_empty(tmp_path, value):
+    with pytest.raises(ValueError):
+        mailer.save_password(value, tmp_path)
+    assert not (tmp_path / mailer.PASSWORD_FILE).exists()
+
+
+def test_password_present(tmp_path):
+    assert mailer.password_present(tmp_path) is False
+    (tmp_path / mailer.PASSWORD_FILE).write_text("  \n", encoding="utf-8")
+    assert mailer.password_present(tmp_path) is False
+    mailer.save_password("abcd", tmp_path)
+    assert mailer.password_present(tmp_path) is True
