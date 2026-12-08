@@ -3,7 +3,7 @@ import urllib.error
 import pytest
 
 from autotrade2 import kiwoom
-from autotrade2.kiwoom import Kiwoom, KiwoomError, RateLimited
+from autotrade2.kiwoom import Kiwoom, KiwoomError, RateLimited, ServerUnavailable
 
 OK = {"return_code": 0, "return_msg": "ok"}
 
@@ -248,3 +248,62 @@ def test_http_429_becomes_rate_limited(monkeypatch):
     monkeypatch.setattr(kiwoom.urllib.request, "urlopen", too_many)
     with pytest.raises(RateLimited):
         kiwoom.post("https://mockapi.kiwoom.com/x", {}, {})
+
+
+def test_server_error_lookup_is_retried_with_waits():
+    k, post, sleeps = scripted({"ka10001": [
+        ServerUnavailable("HTTP 502"), ServerUnavailable("HTTP 502"), {"cur_prc": "79900", **OK}]})
+    assert k.price("069500") == 79900.0
+    assert post.calls == ["ka10001"] * 3
+    assert 2.0 in sleeps and 5.0 in sleeps
+
+
+def test_server_error_lookup_gives_up_after_three_calls():
+    k, post, _ = scripted({"ka10001": [ServerUnavailable("HTTP 502")] * 3})
+    with pytest.raises(ServerUnavailable):
+        k.price("069500")
+    assert post.calls == ["ka10001"] * 3
+
+
+def test_server_error_on_token_issue_is_retried():
+    tokens = []
+
+    def fake(url, headers, body):
+        if url.endswith("/oauth2/token"):
+            tokens.append(url)
+            if len(tokens) == 1:
+                raise ServerUnavailable("HTTP 502")
+            return {"token": "TOKEN", **OK}
+        return {"cur_prc": "79900", **OK}
+
+    k = Kiwoom("APPKEY", "SECRET", post=fake, sleep=lambda s: None)
+    assert k.price("069500") == 79900.0
+    assert len(tokens) == 2
+
+
+@pytest.mark.parametrize("api_id", ["kt10000", "kt10001", "kt10002", "kt10003"])
+def test_orders_are_not_resent_on_server_error(api_id):
+    k, post, _ = scripted({api_id: [ServerUnavailable("HTTP 502"), {"ord_no": "1", **OK}]})
+    with pytest.raises(ServerUnavailable):
+        k.call(api_id, "/api/dostk/ordr", {})
+    assert post.calls == [api_id]
+
+
+@pytest.mark.parametrize("code", [502, 503, 504])
+def test_http_server_errors_become_server_unavailable(monkeypatch, code):
+    def fail(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, code, "err", None, None)
+
+    monkeypatch.setattr(kiwoom.urllib.request, "urlopen", fail)
+    with pytest.raises(ServerUnavailable, match=f"HTTP {code}"):
+        kiwoom.post("https://mockapi.kiwoom.com/x", {}, {})
+
+
+def test_http_500_is_a_plain_error(monkeypatch):
+    def fail(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 500, "err", None, None)
+
+    monkeypatch.setattr(kiwoom.urllib.request, "urlopen", fail)
+    with pytest.raises(KiwoomError) as e:
+        kiwoom.post("https://mockapi.kiwoom.com/x", {}, {})
+    assert not isinstance(e.value, ServerUnavailable)

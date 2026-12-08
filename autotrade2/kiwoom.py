@@ -23,6 +23,8 @@ KEY_FILES = {
 # 0.25초 간격이면 1초 안의 4번째 호출이 HTTP 429로 거부됐다 (2026-11-18 모의투자 서버에서 확인)
 CALL_INTERVAL = 1.0
 RETRY_WAIT = 1.0                     # 호출 제한에 걸린 조회를 다시 보내기 전 대기(초)
+SERVER_ERRORS = {502, 503, 504}      # 키움 서버의 일시적 오류
+SERVER_RETRY_WAITS = (2.0, 5.0)      # 일시적 서버 오류 뒤 다시 보내기 전 대기(초)
 RATE_LIMIT_CODES = {"1687", "1700"}  # 응답 본문으로 오는 호출 제한 코드
 ORDER_APIS = {"kt10000", "kt10001", "kt10002", "kt10003"}  # 다시 보내면 이중 주문이 될 수 있다
 
@@ -37,6 +39,10 @@ class KiwoomError(RuntimeError):
 
 class RateLimited(KiwoomError):
     """호출 횟수 제한에 걸렸다."""
+
+
+class ServerUnavailable(KiwoomError):
+    """키움 서버가 일시적으로 응답하지 못했다(HTTP 502/503/504)."""
 
 
 def read_keys(key_dir: Path = KEY_DIR, mode: str = "mock") -> tuple[str, str]:
@@ -70,6 +76,8 @@ def post(url: str, headers: dict, body: dict) -> dict:
     except urllib.error.HTTPError as e:
         if e.code == 429:
             raise RateLimited("HTTP 429") from None
+        if e.code in SERVER_ERRORS:
+            raise ServerUnavailable(f"HTTP {e.code}") from None
         raise KiwoomError(f"HTTP {e.code}") from None
     try:
         return json.loads(text)
@@ -91,8 +99,17 @@ class Kiwoom:
         self._sleep = sleep
         self._token = None
 
+    def _post_retry(self, url, headers, body) -> dict:
+        """토큰 발급과 조회용. 일시적 서버 오류면 다시 보낸다. 주문에는 쓰지 않는다."""
+        for wait in SERVER_RETRY_WAITS:
+            try:
+                return self._post(url, headers, body)
+            except ServerUnavailable:
+                self._sleep(wait)
+        return self._post(url, headers, body)
+
     def _issue_token(self) -> None:
-        r = self._post(
+        r = self._post_retry(
             self._base + "/oauth2/token",
             {},
             {"grant_type": "client_credentials", "appkey": self._appkey, "secretkey": self._secretkey},
@@ -106,10 +123,11 @@ class Kiwoom:
             self._issue_token()
         # 조회는 호출 제한에 걸리면 한 번 더 보낸다. 주문은 다시 보내지 않는다
         attempts = 1 if api_id in ORDER_APIS else 2
+        send = self._post if api_id in ORDER_APIS else self._post_retry
         for attempt in range(attempts):
             self._sleep(CALL_INTERVAL)
             try:
-                r = self._post(
+                r = send(
                     self._base + path,
                     {"api-id": api_id, "authorization": f"Bearer {self._token}"},
                     body,
