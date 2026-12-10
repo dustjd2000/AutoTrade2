@@ -77,6 +77,35 @@ def won(x) -> str:
     return "-" if x is None else f"{x:,.0f}"
 
 
+CHART_TOP = 46  # 손익 문구 두 줄이 들어갈 차트 위쪽 여백(px)
+PROFIT_COLOR = "#d1242f"  # 국내 증시 관례: 이익 빨강, 손해 파랑
+LOSS_COLOR = "#1f6feb"
+FLAT_COLOR = "black"
+
+
+def pnl_lines(history) -> list:
+    """[(날짜, 순자산), ...] → [(문구, 색), ...]. 누적(첫 기록 대비)과 전일 대비. 기록이 2일 미만이면 []."""
+    if len(history) < 2:
+        return []
+
+    def change(base, now):
+        diff = now - base
+        text = "0원" if round(diff) == 0 else f"{diff:+,.0f}원"
+        if base > 0:
+            pct = diff / base * 100
+            text += " (0.00%)" if round(pct, 2) == 0 else f" ({pct:+.2f}%)"
+        color = PROFIT_COLOR if diff > 0 else LOSS_COLOR if diff < 0 else FLAT_COLOR
+        return text, color
+
+    (first_day, first), (last_day, last) = history[0], history[-1]
+    total, total_color = change(first, last)
+    daily, daily_color = change(history[-2][1], last)
+    return [
+        (f"누적 {total}  · {first_day} {won(first)}원 → {last_day} {won(last)}원", total_color),
+        (f"전일 대비 {daily}", daily_color),
+    ]
+
+
 def market_hours(now: datetime) -> bool:
     return now.weekday() < 5 and MARKET_OPEN <= now.time() <= MARKET_CLOSE
 
@@ -104,6 +133,7 @@ class App:
         self.events = queue.Queue()
         self.busy = False
         self.curve = []
+        self.history = []
 
         root.geometry("920x760")
 
@@ -503,7 +533,8 @@ class App:
         try:
             last = book.last_run()
             orders = book.all_orders()
-            self.curve = [equity for _, equity in book.equity_curve()]
+            self.history = book.equity_curve()
+            self.curve = [equity for _, equity in self.history]
         finally:
             book.close()
 
@@ -528,7 +559,7 @@ class App:
     def draw_chart(self) -> None:
         self.canvas.delete("all")
         width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
-        points = chart_points(self.curve, width, height)
+        points = [(x, y + CHART_TOP) for x, y in chart_points(self.curve, width, height - CHART_TOP)]
         if not points:
             self.canvas.create_text(
                 width / 2, height / 2, text="실행 기록이 2일 이상 쌓이면 표시됩니다.", fill="gray"
@@ -539,6 +570,8 @@ class App:
                                 text=f"{won(self.curve[0])}원")
         self.canvas.create_text(points[-1][0], points[-1][1] - 10, anchor="e",
                                 text=f"{won(self.curve[-1])}원")
+        for i, (text, color) in enumerate(pnl_lines(self.history)):
+            self.canvas.create_text(8, 6 + i * 18, anchor="nw", text=text, fill=color)
 
     def show_snapshot(self, snap: dict) -> None:
         self.account_var.set(

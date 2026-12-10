@@ -23,6 +23,40 @@ def test_chart_points_flat_series_does_not_divide_by_zero():
     assert pts == [(10.0, 110.0), (210.0, 110.0)]
 
 
+def test_pnl_lines_profit():
+    hist = [("2026-12-02", 4508420.0), ("2026-12-09", 4510110.0), ("2026-12-10", 4510890.0)]
+    assert ui.pnl_lines(hist) == [
+        ("누적 +2,470원 (+0.05%)  · 2026-12-02 4,508,420원 → 2026-12-10 4,510,890원", ui.PROFIT_COLOR),
+        ("전일 대비 +780원 (+0.02%)", ui.PROFIT_COLOR),
+    ]
+
+
+def test_pnl_lines_loss():
+    hist = [("2026-12-01", 1000000.0), ("2026-12-02", 990000.0)]
+    lines = ui.pnl_lines(hist)
+    assert lines[0] == ("누적 -10,000원 (-1.00%)  · 2026-12-01 1,000,000원 → 2026-12-02 990,000원", ui.LOSS_COLOR)
+    assert lines[1] == ("전일 대비 -10,000원 (-1.00%)", ui.LOSS_COLOR)
+
+
+def test_pnl_lines_flat():
+    lines = ui.pnl_lines([("2026-12-01", 1000000.0), ("2026-12-02", 1000000.0)])
+    assert lines[0][0].startswith("누적 0원 (0.00%)")
+    assert lines[1] == ("전일 대비 0원 (0.00%)", ui.FLAT_COLOR)
+    assert lines[0][1] == ui.FLAT_COLOR
+
+
+def test_pnl_lines_need_two_days():
+    assert ui.pnl_lines([]) == []
+    assert ui.pnl_lines([("2026-12-01", 1000000.0)]) == []
+
+
+def test_pnl_lines_colors_are_independent():
+    hist = [("2026-12-01", 1000.0), ("2026-12-02", 1200.0), ("2026-12-03", 1100.0)]
+    lines = ui.pnl_lines(hist)
+    assert lines[0][1] == ui.PROFIT_COLOR
+    assert lines[1][1] == ui.LOSS_COLOR
+
+
 @pytest.fixture
 def root():
     try:
